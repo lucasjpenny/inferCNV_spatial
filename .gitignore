@@ -1,0 +1,17 @@
+# Jupyter
+.ipynb_checkpoints/
+*-checkpoint.ipynb
+
+# R
+.Rhistory
+.RData
+.Rproj.user
+
+# Data (exclude large files)
+*.rds
+*.h5
+*.h5ad
+
+# Output
+results/
+figures/
