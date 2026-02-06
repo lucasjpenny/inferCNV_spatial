@@ -100,56 +100,9 @@ make_matrix <- function(df, cell_type, all_groups) {
 
 
 
-
-
-extract_directional_pairs <- function(mat_10, mat_11,
-                                      values_mat10 = c(1,1,1,1,15,10,15,20,25,30,30),
-                                      values_mat11 = c(95,90,80,70,60,30,30,25,20,15,10)) {
-  results <- list()
-  seen_pairs <- character()
-
-  for (i in seq_along(values_mat10)) {
-    thr10 <- values_mat10[i]
-    thr11 <- values_mat11[i]
-
-    cond <- (mat_10 < thr10) & (mat_11 > thr11)
-    idx <- which(cond, arr.ind = TRUE)
-
-    if (nrow(idx) > 0) {
-      pairs <- data.frame(
-        level   = i,
-        group1  = rownames(mat_10)[idx[,1]],
-        group2  = colnames(mat_10)[idx[,2]],
-        mat10   = mat_10[idx],
-        mat11   = mat_11[idx],
-        stringsAsFactors = FALSE
-      )
-
-      pairs$key <- paste(pairs$group1, pairs$group2, sep = "_")
-      pairs <- pairs[!(pairs$key %in% seen_pairs), ]
-
-      if (nrow(pairs) > 0) {
-        seen_pairs <- c(seen_pairs, pairs$key)
-        results[[i]] <- pairs
-      }
-    }
-  }
-
-  # Combine & apply selection rule
-  final_results <- dplyr::bind_rows(results) %>%
-    dplyr::select(level, group1, group2, mat10, mat11) %>%
-    dplyr::group_by(group2) %>%
-    dplyr::arrange(mat10, .by_group = TRUE) %>%
-    dplyr::slice(1) %>%
-    dplyr::ungroup() %>%
-    dplyr::arrange(level)
-
-  return(final_results)
-}
-
 score_directional_lineage <- function(mat_10, mat_11, mat_01,
                                       loss_penalty = 2.5,
-                                      gain_penalty = 0.5,
+                                      gain_reward = 0.5,
                                       min_score = NULL,
                                       min_mat11 = 10) {
   # Compute composite score for all pairs
@@ -158,11 +111,11 @@ score_directional_lineage <- function(mat_10, mat_11, mat_01,
   # mat_10: putative losses (penalize)
   # mat_01: putative gains (slightly penalize)
   
-  reward <- mat_11 * (mat_11 < 60)
+  reward <- pmin(mat_11, 65)
   loss_penalty_term <- loss_penalty * mat_10
-  gain_penalty_term <- gain_penalty * mat_01
+  gain_reward_term <- gain_reward * mat_01
   
-  score_mat <- reward - loss_penalty_term - gain_penalty_term
+  score_mat <- reward - loss_penalty_term - gain_reward_term
   
   # Convert to long format
   pairs <- expand.grid(
@@ -196,90 +149,6 @@ score_directional_lineage <- function(mat_10, mat_11, mat_01,
     arrange(desc(score))
   
   return(final_results)
-}
-
-
-# build_newick_from_results <- function(final_results) {
-
-#   # 1) Build a clean edge table
-#   edges <- final_results %>%
-#     distinct(group1, group2, .keep_all = TRUE) %>%
-#     transmute(
-#       parent = group1,
-#       child  = group2,
-#       level  = coalesce(level, Inf),
-#       mat10  = coalesce(mat10, Inf),
-#       mat11  = coalesce(mat11, -Inf)
-#     )
-
-#   # 2) Validate DAG (no cycles)
-#   g <- graph_from_data_frame(edges, directed = TRUE)
-#   if (!igraph::is_dag(g)) stop("❌ The parent→child edges contain a cycle. Cannot make a Newick tree.")
-build_newick_from_results <- function(final_results) {
-  edges <- final_results %>%
-    distinct(group1, group2, .keep_all = TRUE) %>%
-    transmute(
-      parent = group1,
-      child  = group2,
-      level  = coalesce(level, Inf),
-      mat10  = coalesce(mat10, Inf),
-      mat11  = coalesce(mat11, -Inf)
-    )
-  
-  # Build graph incrementally, skipping edges that create cycles
-  g <- make_empty_graph(directed = TRUE)
-  g <- add_vertices(g, length(unique(c(edges$parent, edges$child))))
-  V(g)$name <- unique(c(edges$parent, edges$child))
-  
-  for (i in 1:nrow(edges)) {
-    test_g <- add_edges(g, c(edges$parent[i], edges$child[i]))
-    if (igraph::is_dag(test_g)) {
-      g <- test_g
-    } else {
-      message("Skipping edge ", edges$parent[i], " → ", edges$child[i], " (creates cycle)")
-    }
-  }
-  
-
-  # 3) Identify roots (nodes that never appear as child)
-  roots <- setdiff(edges$parent, edges$child)
-  if (length(roots) == 0) stop("❌ No root found — every node appears as a child. Check your edges.")
-
-  # 4) Recursive builder
-  to_newick <- function(node, edges, visited = character()) {
-    if (node %in% visited) stop("Cycle detected during recursion (should not happen in a DAG).")
-
-    kids <- edges %>%
-      filter(parent == node) %>%
-      arrange(level, mat10, desc(mat11), child) %>%
-      pull(child)
-
-    if (length(kids) == 0) {
-      return(node) # leaf
-    } else {
-      subtrees <- vapply(
-        kids,
-        function(ch) to_newick(ch, edges, c(visited, node)),
-        character(1)
-      )
-      return(paste0("(", paste(subtrees, collapse = ","), ")", node))
-    }
-  }
-
-  # 5) Build Newick string for single or multiple roots
-  newick <-
-    if (length(roots) == 1) {
-      paste0(to_newick(roots, edges), ";")
-    } else {
-      paste0(
-        "(",
-        paste(vapply(roots, to_newick, edges = edges, character(1)), collapse = ","),
-        ")ROOT;"
-      )
-    }
-
-  cat(newick, "\n")
-  invisible(newick)
 }
 
 
