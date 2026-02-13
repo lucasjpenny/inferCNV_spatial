@@ -100,22 +100,24 @@ make_matrix <- function(df, cell_type, all_groups) {
 
 
 
+
+
 score_directional_lineage <- function(mat_10, mat_11, mat_01,
                                       loss_penalty = 2.5,
                                       gain_reward = 0.5,
                                       min_score = NULL,
-                                      min_mat11 = 10) {
+                                      min_mat11 = 0.05) {
   # Compute composite score for all pairs
   # Higher score = stronger parent→child signal
   # mat_11: shared CNVs (reward)
   # mat_10: putative losses (penalize)
   # mat_01: putative gains (slightly penalize)
   
-  reward <- pmin(mat_11, 65)
+  
   loss_penalty_term <- loss_penalty * mat_10
   gain_reward_term <- gain_reward * mat_01
   
-  score_mat <- reward - loss_penalty_term - gain_reward_term
+  score_mat <- mat_11 - loss_penalty_term - gain_reward_term
   
   # Convert to long format
   pairs <- expand.grid(
@@ -127,6 +129,7 @@ score_directional_lineage <- function(mat_10, mat_11, mat_01,
     mutate(
       mat10 = mapply(function(g1, g2) mat_10[g1, g2], group1, group2),
       mat11 = mapply(function(g1, g2) mat_11[g1, g2], group1, group2),
+      mat01 = mapply(function(g1, g2) mat_01[g1, g2], group1, group2),
       score = mapply(function(g1, g2) score_mat[g1, g2], group1, group2)
     )
   
@@ -144,7 +147,7 @@ score_directional_lineage <- function(mat_10, mat_11, mat_01,
   final_results <- pairs %>%
     group_by(group2) %>%
     arrange(desc(score), .by_group = TRUE) %>%
-    slice(1) %>%
+    slice(1:10) %>%
     ungroup() %>%
     arrange(desc(score))
   
@@ -155,11 +158,12 @@ score_directional_lineage <- function(mat_10, mat_11, mat_01,
 
 
 
-build_newick_from_scores <- function(final_results, min_score = 0) {
+build_newick_from_scores <- function(final_results, min_score = 0,max_score = 99) {
   
   # Filter by minimum score threshold
   edges <- final_results %>%
-    filter(score >= min_score) %>%
+    arrange(desc(score)) %>%  # process highest confidence edges first
+    filter(score >= min_score & score < max_score) %>%
     distinct(group1, group2, .keep_all = TRUE) %>%
     transmute(
       parent = group1,
@@ -167,8 +171,8 @@ build_newick_from_scores <- function(final_results, min_score = 0) {
       score  = score,
       mat10  = mat10,
       mat11  = mat11
-    ) %>%
-    arrange(desc(score))  # process highest confidence edges first
+    ) 
+    
   
   if (nrow(edges) == 0) {
     stop("No edges remain after score filtering.")
